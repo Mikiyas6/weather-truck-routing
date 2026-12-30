@@ -6,10 +6,10 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import type { Heatmap, LayerName, Plan } from '../api.ts'
-import { formatMiles, formatMoment, formatTime, formatWeather } from '../format.ts'
+import { formatDuration, formatMiles, formatMoment, formatTime, formatWeather } from '../format.ts'
 import { RISK_COLOR, RISK_LABEL, RISK_LEVELS } from '../risk.ts'
 import { HeatmapImage } from './heatmapImage.ts'
-import { truckTracker } from './path.ts'
+import { labelSpots, truckTracker } from './path.ts'
 
 maplibregl.setWorkerUrl(workerUrl)
 
@@ -59,7 +59,8 @@ export default function MapView(props: Props) {
     })
     instance.touchZoomRotate.disableRotation()
     instance.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right')
-    instance.on('load', () => {
+    // Not 'load', which also waits for the background tiles and would hold back the routes.
+    instance.once('style.load', () => {
       addLayers(instance)
       addHandlers(instance, latest)
       setMap(instance)
@@ -112,7 +113,20 @@ export default function MapView(props: Props) {
     for (const route of plan.routes) {
       for (const section of route.sections) for (const point of section.coordinates) bounds.extend(point)
     }
-    map.fitBounds(bounds, { padding: fitPadding(map), duration: 900 })
+    const fit = (duration: number) => map.fitBounds(bounds, { padding: fitPadding(map), duration })
+    fit(900)
+    // On a phone the map grows when results arrive, which would stop the movement half way.
+    // Once the driver has moved the map, it is left alone.
+    const refit = () => fit(0)
+    const release = (event: { originalEvent?: unknown }) => {
+      if (event.originalEvent) map.off('resize', refit)
+    }
+    map.on('resize', refit)
+    map.on('movestart', release)
+    return () => {
+      map.off('resize', refit)
+      map.off('movestart', release)
+    }
   }, [map, plan])
 
   useEffect(() => {
@@ -138,6 +152,34 @@ export default function MapView(props: Props) {
     })
     return () => pins.forEach((pin) => pin.remove())
   }, [map, plan])
+
+  // A summary on each route, which also selects it
+  useEffect(() => {
+    if (!map || !plan) return
+    const spots = labelSpots(plan.routes)
+    const markers = plan.routes.map((route, index) => {
+      const element = document.createElement('button')
+      element.type = 'button'
+      element.className = index === selected ? 'route-label is-selected' : 'route-label'
+      element.style.setProperty('--risk', RISK_COLOR[route.worst])
+      element.setAttribute('aria-pressed', String(index === selected))
+      const time = document.createElement('strong')
+      time.textContent = formatDuration(route.minutes)
+      const risk = document.createElement('span')
+      const miles = Math.max(route.miles_by_risk[route.worst], 1)
+      risk.textContent = route.worst === 'low' ? 'Low risk' : `${formatMiles(miles)} ${RISK_LABEL[route.worst]}`
+      element.append(time, risk)
+      element.addEventListener('click', (event) => {
+        event.stopPropagation()
+        latest.current.onSelect(index)
+      })
+      const { position, above } = spots[index]
+      return new maplibregl.Marker({ element, anchor: above ? 'bottom' : 'top', offset: [0, above ? -10 : 10] })
+        .setLngLat(position)
+        .addTo(map)
+    })
+    return () => markers.forEach((marker) => marker.remove())
+  }, [map, plan, selected])
 
   // Heatmap
   const image = useMemo(() => (heatmap ? new HeatmapImage(heatmap) : null), [heatmap])
@@ -227,10 +269,11 @@ export default function MapView(props: Props) {
 
 function fitPadding(map: maplibregl.Map) {
   const { clientWidth, clientHeight } = map.getContainer()
-  // Leaves room for the timeline at the bottom.
+  // Leaves room for the timeline at the bottom, which is taller on a phone, and for the labels.
+  const timeline = clientWidth < 600 ? 230 : 150
   return {
-    top: Math.min(48, clientHeight * 0.1),
-    bottom: Math.min(170, clientHeight * 0.38),
+    top: Math.min(72, clientHeight * 0.14),
+    bottom: Math.min(timeline + 50, clientHeight * 0.54),
     left: Math.min(48, clientWidth * 0.08),
     right: Math.min(56, clientWidth * 0.12),
   }
