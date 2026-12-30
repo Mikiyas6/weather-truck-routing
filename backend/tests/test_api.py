@@ -126,5 +126,20 @@ def test_a_service_that_is_down_is_a_502_with_a_plain_message(upstream):
     assert response.json()["detail"].startswith("The routing service is not answering")
 
 
+def test_heatmap_accepts_the_corridor_from_the_plan(upstream):
+    upstream(windy_in_the_south)
+    plan = post("/api/plan/", trip()).json()
+    response = post(
+        "/api/heatmap/",
+        {
+            "departure_utc": plan["departure"]["utc"],
+            "load_lb": plan["load_lb"],
+            "corridor": plan["corridor"],
+        },
+    )
+    assert response.status_code == 200
+    assert len(response.json()["layers"]["risk"]) == len(plan["corridor"]["cells"])
+
+
 def test_short_place_search_does_not_call_the_service():
     assert APIClient().get("/api/places/?q=c").json() == {"results": []}

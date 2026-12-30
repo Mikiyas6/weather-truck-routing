@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 import tzfpy
 
-from . import routing, weather
+from . import corridor, routing, weather
 from .errors import PlannerError
 from .geometry import Checkpoint, Path, Point, haversine_miles, make_checkpoints, simplify
 from .recommend import RouteScore, explain, rank, score_route
@@ -57,6 +57,7 @@ def plan(trip: Trip) -> dict:
     ]
     order = rank(scores)
     best = scores[order[0]]
+    grid = corridor.build([route.path for route in routes])
     return {
         "departure": _moment(departure, trip.origin),
         "load_lb": trip.load_lb,
@@ -66,6 +67,7 @@ def plan(trip: Trip) -> dict:
         "routes": [
             _route_json(routes[i], stops[i], scores[i], departure, trip.destination) for i in order
         ],
+        "corridor": {"step": grid.step, "cells": grid.cells},
     }
 
 
@@ -74,7 +76,11 @@ def _forecast_stops(
 ) -> list[list[Stop]]:
     """Weather at every checkpoint of every route, at the time the truck gets there."""
     points = [checkpoint.point for route in checkpoints for checkpoint in route]
-    end = departure + timedelta(seconds=longest)
+    # Always at least the heatmap's 48 hours, so the two requests can share cached forecasts.
+    hours = max(longest / 3600, corridor.FORECAST_HOURS)
+    end = departure + timedelta(hours=hours)
+    horizon = datetime.now(UTC) + timedelta(days=weather.FORECAST_DAYS)
+    end = max(min(end, horizon), departure + timedelta(seconds=longest))
     forecasts = iter(weather.fetch(points, departure, end))
     result = []
     for route in checkpoints:

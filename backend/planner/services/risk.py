@@ -86,3 +86,26 @@ def assess(weather: Weather, load_lb: float) -> Assessment:
     rain = classify_rain(weather.rain_in_hr)
     snow = classify_snow(weather.snow_in_hr)
     return Assessment(max(wind, rain, snow), wind, rain, snow, rule)
+
+
+def _position_in_band(value: float, bands: tuple[float, ...], level: Risk) -> float:
+    if level is Risk.NO_TRAVEL:
+        return 0.0
+    low = bands[level - 1] if level else 0.0
+    return min(max((value - low) / (bands[level] - low), 0.0), 0.99)
+
+
+def severity(weather: Weather, load_lb: float) -> float:
+    """A continuous version of the level for the heatmap: 2.4 is 40% of the way through High.
+
+    int(severity) always equals the checkpoint level for the same weather and load.
+    """
+    wind_band = classify_wind(weather.wind_mph)
+    wind, _ = apply_load_rules(wind_band, load_lb)
+    rain, snow = classify_rain(weather.rain_in_hr), classify_snow(weather.snow_in_hr)
+    wind_position = _position_in_band(weather.wind_mph, WIND_BANDS, wind_band)
+    return max(
+        wind + (0.0 if wind is Risk.NO_TRAVEL else wind_position),
+        rain + _position_in_band(weather.rain_in_hr, RAIN_BANDS, rain),
+        snow + _position_in_band(weather.snow_in_hr, SNOW_BANDS, snow),
+    )
