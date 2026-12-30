@@ -168,21 +168,30 @@ def test_no_route_is_a_clear_error(upstream):
         routing.find_routes(A, B)
 
 
-def test_spur_to_a_side_point_is_cut_out():
+def test_detour_to_a_side_point_is_cut_out():
     # East along a road, 5 miles north to touch the side point, back, and on east.
     north = [(40 + i * 0.01, -99) for i in range(8)]
     points = [(40, -100), (40, -99.5), *north, *north[-2::-1], (40, -98.5), (40, -98)]
     path = line(points)
-    clean = routing.remove_spur(path, points.index(north[-1]))
+    clean = routing.remove_detour(path, points.index(north[-1]))
     direct = haversine_miles((40, -100), (40, -98))
     assert clean.length_miles == pytest.approx(direct, abs=0.3)
     assert clean.miles == sorted(clean.miles)
     assert clean.seconds == sorted(clean.seconds)
 
 
+def test_detour_that_returns_by_another_road_is_cut_out():
+    # Up to the side point on one road and back on another, a mile apart, to the same junction.
+    junction = (40, -99)
+    loop = [(40.05, -99), (40.1, -99), (40.1, -98.98), (40.05, -98.98), (40.01, -98.98)]
+    points = [(40, -100), junction, *loop, junction, (40, -98)]
+    clean = routing.remove_detour(line(points), points.index((40.1, -99)))
+    assert clean.length_miles == pytest.approx(haversine_miles((40, -100), (40, -98)), abs=0.4)
+
+
 def test_a_route_that_passes_through_the_side_point_is_unchanged():
     path = line(TOP)
-    assert routing.remove_spur(path, 1).length_miles == pytest.approx(path.length_miles)
+    assert routing.remove_detour(path, 1).length_miles == pytest.approx(path.length_miles)
 
 
 # Place search
