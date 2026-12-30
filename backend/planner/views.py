@@ -3,7 +3,7 @@ from rest_framework.response import Response
 from rest_framework.views import exception_handler as drf_exception_handler
 
 from .serializers import TripSerializer
-from .services import trip
+from .services import geocoding, trip
 from .services.errors import PlannerError
 
 
@@ -16,6 +16,12 @@ def exception_handler(error, context):
 @api_view(["GET"])
 def health(request):
     return Response({"status": "ok"})
+
+
+@api_view(["GET"])
+def places(request):
+    query = request.query_params.get("q", "").strip()[:100]
+    return Response({"results": geocoding.search(query) if len(query) >= 2 else []})
 
 
 @api_view(["POST"])

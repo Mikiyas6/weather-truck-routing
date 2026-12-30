@@ -124,3 +124,7 @@ def test_a_service_that_is_down_is_a_502_with_a_plain_message(upstream):
     response = post("/api/plan/", trip())
     assert response.status_code == 502
     assert response.json()["detail"].startswith("The routing service is not answering")
+
+
+def test_short_place_search_does_not_call_the_service():
+    assert APIClient().get("/api/places/?q=c").json() == {"results": []}
