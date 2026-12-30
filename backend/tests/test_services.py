@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 
-from planner.services import routing, weather
+from planner.services import geocoding, routing, weather
 from planner.services.errors import PlannerError, UpstreamError
 from planner.services.geometry import Path, haversine_miles
 
@@ -147,3 +147,23 @@ def test_spur_to_a_side_point_is_cut_out():
 def test_a_route_that_passes_through_the_side_point_is_unchanged():
     path = line(TOP)
     assert routing.remove_spur(path, 1).length_miles == pytest.approx(path.length_miles)
+
+
+# Place search
+
+
+def test_place_labels_are_readable_unique_and_in_the_us(upstream):
+    def place(**info):
+        return {"properties": info, "geometry": {"coordinates": [-87.6, 41.8]}}
+
+    features = [
+        place(name="Chicago", state="Illinois", countrycode="US"),
+        place(name="Chicago", state="Illinois", countrycode="US"),
+        place(housenumber="1", street="Main St", city="Gary", state="Indiana", countrycode="US"),
+        place(name="Windsor", state="Ontario", countrycode="CA"),
+    ]
+    upstream(lambda r: httpx.Response(200, json={"features": features}))
+    assert [p["label"] for p in geocoding.search("chi")] == [
+        "Chicago, Illinois",
+        "1 Main St, Gary, Indiana",
+    ]
