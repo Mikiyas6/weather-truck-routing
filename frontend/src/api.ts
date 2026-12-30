@@ -40,6 +40,11 @@ export interface Route {
   checkpoints: Checkpoint[]
 }
 
+export interface Corridor {
+  step: number
+  cells: [number, number][]
+}
+
 export interface Plan {
   departure: Moment
   load_lb: number
@@ -47,6 +52,16 @@ export interface Plan {
   recommended: number | null
   explanation: string
   routes: Route[]
+  corridor: Corridor
+}
+
+export type LayerName = 'risk' | 'wind' | 'rain' | 'snow'
+
+export interface Heatmap extends Corridor {
+  start: string
+  hours: number
+  /** layers.wind[cell][hour] */
+  layers: Record<LayerName, number[][]>
 }
 
 export interface TripRequest {
@@ -68,6 +83,11 @@ export async function searchPlaces(query: string, signal: AbortSignal): Promise<
 export function fetchPlan(trip: TripRequest, signal: AbortSignal): Promise<Plan> {
   const at = ({ lat, lon }: Place) => ({ lat, lon })
   return post('/api/plan/', { ...trip, origin: at(trip.origin), destination: at(trip.destination) }, signal)
+}
+
+export function fetchHeatmap(plan: Plan, signal: AbortSignal): Promise<Heatmap> {
+  const { departure, load_lb, corridor } = plan
+  return post('/api/heatmap/', { departure_utc: departure.utc, load_lb, corridor }, signal)
 }
 
 function post<T>(url: string, body: unknown, signal: AbortSignal): Promise<T> {
