@@ -7,10 +7,12 @@ from zoneinfo import ZoneInfo
 import tzfpy
 
 from . import corridor, routing, weather
+from .departure import MAX_DELAY_HOURS, find_safer_delay
 from .errors import PlannerError
 from .geometry import Checkpoint, Path, Point, haversine_miles, make_checkpoints, simplify
-from .recommend import RouteScore, explain, rank, score_route
+from .recommend import RouteScore, explain, rank, score_route, trade_off
 from .risk import Assessment, Risk, Weather, assess
+from .weather import Forecast
 
 
 @dataclass(frozen=True)
@@ -45,16 +47,28 @@ def plan(trip: Trip) -> dict:
     weather.check_range(departure, departure + timedelta(seconds=longest))
 
     checkpoints = [make_checkpoints(route.path, trip.interval_miles) for route in routes]
-    stops = _forecast_stops(checkpoints, departure, longest, trip.load_lb)
-    scores = [
-        score_route(
-            ((s.checkpoint.covers_miles, s.result.risk) for s in route_stops),
-            route.path.duration_seconds,
-        )
-        for route, route_stops in zip(routes, stops, strict=True)
-    ]
+    forecasts, forecast_end = _fetch_forecasts(checkpoints, departure, longest)
+
+    def drive(leaving: datetime) -> tuple[list[list[Stop]], list[RouteScore]]:
+        """Every route as it would be when leaving at this time."""
+        stops = [
+            _make_stops(*pair, leaving, trip.load_lb)
+            for pair in zip(checkpoints, forecasts, strict=True)
+        ]
+        return stops, [
+            _score(route, route_stops) for route, route_stops in zip(routes, stops, strict=True)
+        ]
+
+    stops, scores = drive(departure)
     order = rank(scores)
     best = scores[order[0]]
+    fastest = min(range(len(routes)), key=lambda i: scores[i].travel_seconds)
+    last_departure = forecast_end - timedelta(seconds=longest)
+    delay = find_safer_delay(
+        best,
+        lambda hours: _best(drive(departure + timedelta(hours=hours))[1]),
+        min(MAX_DELAY_HOURS, int((last_departure - departure) / timedelta(hours=1))),
+    )
     grid = corridor.build([route.path for route in routes])
     return {
         "departure": _moment(departure, trip.origin),
@@ -63,6 +77,13 @@ def plan(trip: Trip) -> dict:
         "recommended": None if best.is_closed else 0,
         "past": weather.is_past(departure),
         "explanation": explain(best, [scores[i] for i in order[1:]]),
+        "trade_off": trade_off(best, scores[fastest], routes[fastest].name.removeprefix("via ")),
+        "safer_departure": delay
+        and {
+            "hours": delay.hours,
+            "departure": _moment(departure + timedelta(hours=delay.hours), trip.origin),
+            "gain": delay.gain,
+        },
         "routes": [
             _route_json(routes[i], stops[i], scores[i], departure, trip.destination) for i in order
         ],
@@ -70,26 +91,39 @@ def plan(trip: Trip) -> dict:
     }
 
 
-def _forecast_stops(
-    checkpoints: list[list[Checkpoint]], departure: datetime, longest: float, load_lb: float
-) -> list[list[Stop]]:
-    """Weather at every checkpoint of every route, at the time the truck gets there."""
-    points = [checkpoint.point for route in checkpoints for checkpoint in route]
-    # Always at least the heatmap's 48 hours, so the two requests can share cached forecasts.
-    hours = max(longest / 3600, corridor.FORECAST_HOURS)
-    end = departure + timedelta(hours=hours)
+def _fetch_forecasts(
+    checkpoints: list[list[Checkpoint]], departure: datetime, longest: float
+) -> tuple[list[list[Forecast]], datetime]:
+    """A forecast for every checkpoint of every route, and the time they all reach.
+
+    They cover the trip and a later departure, because the driver may do better to wait.
+    """
     horizon = datetime.now(UTC) + timedelta(days=weather.FORECAST_DAYS)
-    end = max(min(end, horizon), departure + timedelta(seconds=longest))
-    forecasts = iter(weather.fetch(points, departure, end))
-    result = []
-    for route in checkpoints:
-        stops = []
-        for checkpoint in route:
-            arrival = departure + timedelta(seconds=checkpoint.seconds)
-            conditions = next(forecasts).at(arrival.timestamp())
-            stops.append(Stop(checkpoint, arrival, conditions, assess(conditions, load_lb)))
-        result.append(stops)
-    return result
+    arrival = departure + timedelta(seconds=longest)
+    end = max(min(arrival + timedelta(hours=MAX_DELAY_HOURS), horizon), arrival)
+    points = [checkpoint.point for route in checkpoints for checkpoint in route]
+    found = iter(weather.fetch(points, departure, end))
+    return [[next(found) for _ in route] for route in checkpoints], end
+
+
+def _make_stops(
+    checkpoints: list[Checkpoint], forecasts: list[Forecast], departure: datetime, load_lb: float
+) -> list[Stop]:
+    stops = []
+    for checkpoint, forecast in zip(checkpoints, forecasts, strict=True):
+        arrival = departure + timedelta(seconds=checkpoint.seconds)
+        conditions = forecast.at(arrival.timestamp())
+        stops.append(Stop(checkpoint, arrival, conditions, assess(conditions, load_lb)))
+    return stops
+
+
+def _score(route: routing.Route, stops: list[Stop]) -> RouteScore:
+    segments = ((stop.checkpoint.covers_miles, stop.result.risk) for stop in stops)
+    return score_route(segments, route.path.duration_seconds)
+
+
+def _best(scores: list[RouteScore]) -> RouteScore:
+    return scores[rank(scores)[0]]
 
 
 def _route_json(

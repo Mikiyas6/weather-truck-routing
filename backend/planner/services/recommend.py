@@ -18,6 +18,16 @@ class RouteScore:
         return self.miles_by_risk[Risk.NO_TRAVEL] > 0
 
     @property
+    def danger(self) -> tuple:
+        """The miles a driver would wait to avoid. All zero when nothing is worse than Moderate."""
+        return (
+            self.is_closed,
+            round(self.miles_by_risk[Risk.NO_TRAVEL]),
+            round(self.miles_by_risk[Risk.SEVERE]),
+            round(self.miles_by_risk[Risk.HIGH]),
+        )
+
+    @property
     def sort_key(self) -> tuple:
         # Rounded so that a difference nobody would notice can't decide a comparison
         # and hide a real difference further down the list.
@@ -63,9 +73,30 @@ def explain(best: RouteScore, others: Sequence[RouteScore]) -> str:
         return f"Fewest high-risk miles: {high} against {high2} on the next best route."
     if average != average2:
         return f"Lowest average risk: {average:.2f} against {average2:.2f} on the next best route."
-    minutes = round((seconds2 - seconds) / 60)
-    if minutes == 0:
+    gain = seconds2 - seconds
+    if round(gain / 60) == 0:
         return "Weather risk and travel time match the next best route."
-    hours, minutes = divmod(minutes, 60)
-    gain = " ".join(f"{n} {unit}" for n, unit in ((hours, "h"), (minutes, "min")) if n)
-    return f"Weather risk is the same as the next best route, and it is {gain} faster."
+    return f"Weather risk is the same as the next best route, and it is {_duration(gain)} faster."
+
+
+def trade_off(best: RouteScore, fastest: RouteScore, fastest_name: str) -> str:
+    """What the recommendation costs in time, and what the fastest route would have meant."""
+    extra = best.travel_seconds - fastest.travel_seconds
+    if best.is_closed or round(extra / 60) <= 0:
+        return ""
+    text = f"It takes {_duration(extra)} longer than the fastest route ({fastest_name})"
+    dangers = [
+        f"{max(round(fastest.miles_by_risk[risk]), 1)} {label} miles"
+        for risk, label in (
+            (Risk.NO_TRAVEL, "No Travel"),
+            (Risk.SEVERE, "Severe"),
+            (Risk.HIGH, "High"),
+        )
+        if fastest.miles_by_risk[risk] > 0
+    ]
+    return f"{text}, which has {' and '.join(dangers[:2])}." if dangers else f"{text}."
+
+
+def _duration(seconds: float) -> str:
+    hours, minutes = divmod(round(seconds / 60), 60)
+    return " ".join(f"{n} {unit}" for n, unit in ((hours, "h"), (minutes, "min")) if n)
