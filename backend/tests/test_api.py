@@ -1,4 +1,5 @@
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -75,6 +76,36 @@ def test_sections_join_up_and_checkpoints_cover_the_route(upstream):
             assert before["risk"] != after["risk"]
         assert sum(route["miles_by_risk"].values()) == pytest.approx(route["miles"], abs=0.3)
         assert route["checkpoints"][-1]["mile"] == route["miles"]
+
+
+def test_the_cost_of_the_safer_route_is_explained(upstream):
+    upstream(windy_in_the_south)
+    data = post("/api/plan/", trip()).json()
+    assert data["trade_off"].startswith("It takes 1 h longer than the fastest route (I-70),")
+    assert "Severe miles" in data["trade_off"]
+
+
+def test_waiting_is_suggested_when_the_wind_drops_later(upstream):
+    leaving = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) + timedelta(days=1)
+    calm_from = leaving.timestamp() + 5 * 3600
+
+    def storm(request):
+        if "route" in request.url.path:
+            return osrm([[step([A, B], 1000, 16)]])
+        return open_meteo(request, wind_speed_10m=lambda t: 60 if t < calm_from else 5)
+
+    upstream(storm)
+    local = leaving.astimezone(ZoneInfo("America/Chicago")).strftime("%Y-%m-%dT%H:%M")
+    data = post("/api/plan/", trip(departure=local)).json()
+    assert data["recommended"] is None
+    safer = data["safer_departure"]
+    assert safer["hours"] == 5
+    assert safer["gain"] == "avoids all High, Severe and No Travel miles"
+
+    # The promise has to hold when the driver takes the advice.
+    later = post("/api/plan/", trip(departure=safer["departure"]["local"])).json()
+    assert later["recommended"] == 0
+    assert later["safer_departure"] is None
 
 
 @pytest.mark.parametrize(

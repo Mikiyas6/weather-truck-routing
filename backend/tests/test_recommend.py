@@ -1,6 +1,6 @@
 import pytest
 
-from planner.services.recommend import explain, rank, score_route
+from planner.services.recommend import explain, rank, score_route, trade_off
 from planner.services.risk import Risk
 
 
@@ -59,3 +59,21 @@ def test_a_fraction_of_a_no_travel_mile_still_closes_a_route():
 )
 def test_explanation_names_the_deciding_rule(best, other, expected):
     assert expected in explain(best, [other])
+
+
+@pytest.mark.parametrize(
+    ("best", "fastest", "expected"),
+    [
+        (route(5, low=100), route(5, low=100), ""),
+        (route(9, no_travel=5), route(5, no_travel=50), ""),
+        (route(6, low=9), route(5, moderate=9), "It takes 1 h longer than the fastest route (X)."),
+        (
+            route(6.5, low=100),
+            route(5, no_travel=10, severe=60, high=30),
+            "It takes 1 h 30 min longer than the fastest route (X), "
+            "which has 10 No Travel miles and 60 Severe miles.",
+        ),
+    ],
+)
+def test_trade_off_says_what_the_safer_route_costs(best, fastest, expected):
+    assert trade_off(best, fastest, "X") == expected
