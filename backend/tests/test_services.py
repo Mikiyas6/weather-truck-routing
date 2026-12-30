@@ -1,0 +1,98 @@
+from datetime import UTC, datetime
+
+import httpx
+import pytest
+
+from planner.services import routing
+from planner.services.errors import PlannerError
+from planner.services.geometry import Path, haversine_miles
+
+from .conftest import osrm, step
+
+START = datetime(2027, 1, 5, 14, 20, tzinfo=UTC)
+
+
+def line(points, mph=60):
+    miles = [0.0]
+    for a, b in zip(points, points[1:], strict=False):
+        miles.append(miles[-1] + haversine_miles(a, b))
+    return Path(points, miles, [m / mph * 3600 for m in miles])
+
+
+# Routing
+
+A, B = (40.0, -100.0), (40.0, -95.0)
+TOP = [(40, -100), (41, -99.9), (41, -95.1), (40, -95)]
+LOW = [(40, -100), (39, -99.9), (39, -95.1), (40, -95)]
+
+
+def test_direct_alternatives_are_used_first(upstream):
+    calls = []
+    flat = [A, (40.0, -97.5), B]
+    upstream(
+        lambda r: (
+            calls.append(1)
+            or osrm([[step(flat, 260, 4)]], [[step(TOP, 380, 5.5)]], [[step(LOW, 380, 5.6)]])
+        )
+    )
+    assert len(routing.find_routes(A, B)) == 3
+    assert len(calls) == 1
+
+
+def test_missing_options_are_found_through_side_points(upstream):
+    def handler(request):
+        stops = request.url.path.rsplit("/", 1)[1].split(";")
+        if len(stops) == 2:
+            return osrm([[step([A, B], 260, 4)]])
+        north = float(stops[1].split(",")[1]) > 40
+        points = TOP if north else LOW
+        return osrm([[step(points[:2], 90, 1.3)], [step(points[1:], 290, 4)]])
+
+    upstream(handler)
+    routes = routing.find_routes(A, B)
+    assert len(routes) == 3
+    assert routes[0].name == "via I-80"
+
+
+def test_near_copies_and_long_detours_are_not_offered(upstream):
+    copy = [A, (40.004, -97.5), B]
+    upstream(
+        lambda r: osrm([[step([A, B], 260, 4)]], [[step(copy, 261, 4.1)]], [[step(TOP, 900, 14)]])
+    )
+    assert len(routing.find_routes(A, B)) == 1
+
+
+def test_a_longer_detour_is_accepted_only_when_nothing_better_exists(upstream):
+    def handler(request):
+        stops = request.url.path.rsplit("/", 1)[1].split(";")
+        if len(stops) == 2:
+            return osrm([[step([A, B], 260, 4)]])
+        north = float(stops[1].split(",")[1]) > 40
+        return osrm([[step(TOP if north else LOW, 400, 6.8 if north else 7.5)]])
+
+    upstream(handler)
+    hours = [route.path.duration_seconds / 3600 for route in routing.find_routes(A, B)]
+    assert hours == pytest.approx([4, 6.8])  # 1.7 times the fastest is allowed, 1.9 is not.
+
+
+def test_no_route_is_a_clear_error(upstream):
+    upstream(lambda r: httpx.Response(400, json={"code": "NoRoute"}))
+    with pytest.raises(PlannerError, match="No road route"):
+        routing.find_routes(A, B)
+
+
+def test_spur_to_a_side_point_is_cut_out():
+    # East along a road, 5 miles north to touch the side point, back, and on east.
+    north = [(40 + i * 0.01, -99) for i in range(8)]
+    points = [(40, -100), (40, -99.5), *north, *north[-2::-1], (40, -98.5), (40, -98)]
+    path = line(points)
+    clean = routing.remove_spur(path, points.index(north[-1]))
+    direct = haversine_miles((40, -100), (40, -98))
+    assert clean.length_miles == pytest.approx(direct, abs=0.3)
+    assert clean.miles == sorted(clean.miles)
+    assert clean.seconds == sorted(clean.seconds)
+
+
+def test_a_route_that_passes_through_the_side_point_is_unchanged():
+    path = line(TOP)
+    assert routing.remove_spur(path, 1).length_miles == pytest.approx(path.length_miles)

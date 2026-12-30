@@ -33,4 +33,5 @@ REST_FRAMEWORK = {
     "EXCEPTION_HANDLER": "planner.views.exception_handler",
 }
 
+OSRM_URL = os.environ.get("OSRM_URL", "https://router.project-osrm.org")
 HTTP_USER_AGENT = "weather-truck-routing/1.0"
