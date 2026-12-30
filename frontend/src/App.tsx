@@ -2,12 +2,15 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { fetchPlan } from './api.ts'
 import type { Plan, TripRequest } from './api.ts'
+import { Results } from './components/Results.tsx'
 import { TripForm } from './components/TripForm.tsx'
 
 export default function App() {
   const [plan, setPlan] = useState<Plan | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [selected, setSelected] = useState(0)
+  const [focused, setFocused] = useState<number | null>(null)
   const running = useRef<AbortController | null>(null)
 
   useEffect(() => () => running.current?.abort(), [])
@@ -21,12 +24,19 @@ export default function App() {
     setError('')
     try {
       setPlan(await fetchPlan(trip, signal))
+      setSelected(0)
+      setFocused(null)
       setBusy(false)
     } catch (problem) {
       if (signal.aborted) return
       setError((problem as Error).message)
       setBusy(false)
     }
+  }, [])
+
+  const select = useCallback((route: number) => {
+    setSelected(route)
+    setFocused(null)
   }, [])
 
   return (
@@ -39,7 +49,11 @@ export default function App() {
         <TripForm busy={busy} hasPlan={plan !== null} onSubmit={compare} />
         {error && <p className="error" role="alert">{error}</p>}
         {busy && <p className="progress" role="status">Finding routes and checking the weather at each stop…</p>}
-        {plan && !error && <p>{plan.explanation}</p>}
+        {plan && !error && (
+          <div className={busy ? 'is-stale' : undefined} aria-busy={busy}>
+            <Results plan={plan} selected={selected} focused={focused} onSelect={select} onFocus={setFocused} />
+          </div>
+        )}
       </aside>
     </div>
   )
