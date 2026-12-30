@@ -94,8 +94,9 @@ If every route has a No Travel stretch, nothing is recommended and the app says 
   speed limits, so real use needs a truck routing service. Only `services/routing.py` would change.
 - Arrival times are driving time only, without rest stops, hours-of-service rules or traffic.
 - Forecasts reach 15 days ahead, and places must be in the lower 48 states.
-- The free services have fair-use limits. Forecasts are cached for 30 minutes and nearby points
-  share one forecast, so a trip needs a handful of requests.
+- The free services have fair-use limits. Open-Meteo allows 600 forecasts a minute, so nearby points
+  share one, the heatmap grid is coarser on long trips, and forecasts are cached for 30 minutes. Two
+  new trips fit in a minute. A coast to coast trip uses most of it.
 
 ## API
 

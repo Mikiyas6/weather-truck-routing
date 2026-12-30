@@ -85,12 +85,17 @@ def test_heatmap_severity_agrees_with_the_checkpoint_level(load):
                 assert math.floor(severity(conditions, load)) == level
 
 
-def test_corridor_surrounds_the_route_and_stays_small():
-    path = line([(40, -100 + i * 0.1) for i in range(101)])
+@pytest.mark.parametrize("latitude", [40, 40.05, 40.13, 40.2, 40.3])
+def test_corridor_surrounds_the_route_and_stays_small(latitude):
+    path = line([(latitude, -100 + i * 0.1) for i in range(101)])
     grid = corridor.build([path])
     assert len(grid.cells) <= corridor.MAX_CELLS
     rows = [lat for lat, _ in grid.points]
-    assert min(rows) < 40 < max(rows)
+    assert min(rows) < latitude < max(rows)
+
+
+def test_two_new_trips_fit_in_the_weather_limit():
+    assert 2 * (weather.MAX_CELLS + corridor.MAX_CELLS) <= 600
 
 
 def test_heatmap_has_a_value_for_hours_0_to_48(upstream):
