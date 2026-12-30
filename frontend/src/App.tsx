@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 
 import { fetchPlan } from './api.ts'
 import type { Plan, TripRequest } from './api.ts'
 import { Results } from './components/Results.tsx'
 import { TripForm } from './components/TripForm.tsx'
+
+const MapView = lazy(() => import('./map/MapView.tsx'))
 
 export default function App() {
   const [plan, setPlan] = useState<Plan | null>(null)
@@ -54,7 +56,16 @@ export default function App() {
             <Results plan={plan} selected={selected} focused={focused} onSelect={select} onFocus={setFocused} />
           </div>
         )}
+        <footer>
+          Arrival times count driving only, without rest stops or live traffic. Routes from OSRM, forecasts from
+          Open-Meteo, place search from Photon, map from OpenFreeMap.
+        </footer>
       </aside>
+      <main className="map">
+        <Suspense fallback={<p className="map-loading">Loading the map…</p>}>
+          <MapView plan={plan} selected={selected} focused={focused} onSelect={select} onFocus={setFocused} />
+        </Suspense>
+      </main>
     </div>
   )
 }

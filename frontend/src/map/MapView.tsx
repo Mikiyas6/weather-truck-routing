@@ -1,0 +1,257 @@
+import 'maplibre-gl/dist/maplibre-gl.css'
+
+import * as maplibregl from 'maplibre-gl'
+import type { ExpressionSpecification, GeoJSONSource } from 'maplibre-gl'
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
+import { useEffect, useRef, useState } from 'react'
+
+import type { Plan } from '../api.ts'
+import { formatMiles, formatMoment, formatTime, formatWeather } from '../format.ts'
+import { RISK_COLOR, RISK_LABEL, RISK_LEVELS } from '../risk.ts'
+
+maplibregl.setWorkerUrl(workerUrl)
+
+const STYLE = 'https://tiles.openfreemap.org/styles/positron'
+const US: [number, number, number, number] = [-124.5, 25, -67, 49.2]
+const EMPTY = { type: 'FeatureCollection' as const, features: [] }
+
+const riskColor = [
+  'match',
+  ['get', 'risk'],
+  ...RISK_LEVELS.flatMap((level) => [level, RISK_COLOR[level]]),
+  '#888',
+] as unknown as ExpressionSpecification
+
+interface Props {
+  plan: Plan | null
+  selected: number
+  focused: number | null
+  onSelect: (route: number) => void
+  onFocus: (checkpoint: number | null) => void
+}
+
+export default function MapView(props: Props) {
+  const { plan, selected, focused } = props
+  const container = useRef<HTMLDivElement>(null)
+  const [map, setMap] = useState<maplibregl.Map | null>(null)
+  const [failed, setFailed] = useState(false)
+  // The map's event handlers are added once, so they read the newest props from here.
+  const latest = useRef(props)
+  useEffect(() => {
+    latest.current = props
+  })
+
+  useEffect(() => {
+    const instance = new maplibregl.Map({
+      container: container.current!,
+      style: STYLE,
+      bounds: US,
+      fitBoundsOptions: { padding: 20 },
+      attributionControl: { compact: true },
+      dragRotate: false,
+      pitchWithRotate: false,
+      maxZoom: 14,
+    })
+    instance.touchZoomRotate.disableRotation()
+    instance.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right')
+    instance.on('load', () => {
+      addLayers(instance)
+      addHandlers(instance, latest)
+      setMap(instance)
+    })
+    instance.on('error', () => {
+      if (!instance.isStyleLoaded() && !instance.getSource('routes')) setFailed(true)
+    })
+    return () => instance.remove()
+  }, [])
+
+  // Routes and checkpoints
+  useEffect(() => {
+    if (!map) return
+    const routes = map.getSource<GeoJSONSource>('routes')!
+    const checkpoints = map.getSource<GeoJSONSource>('checkpoints')!
+    if (!plan) {
+      routes.setData(EMPTY)
+      checkpoints.setData(EMPTY)
+      return
+    }
+    routes.setData({
+      type: 'FeatureCollection',
+      features: plan.routes.flatMap((route, index) =>
+        route.sections.map((section) => ({
+          type: 'Feature' as const,
+          properties: { route: index, risk: section.risk },
+          geometry: { type: 'LineString' as const, coordinates: section.coordinates },
+        })),
+      ),
+    })
+    checkpoints.setData({
+      type: 'FeatureCollection',
+      features: plan.routes.flatMap((route, index) =>
+        route.checkpoints.map((point, i) => ({
+          type: 'Feature' as const,
+          id: index * 10_000 + i,
+          properties: {
+            route: index,
+            index: i,
+            risk: point.risk,
+            // Shown when zoomed in. Fewer labels on trips with many checkpoints.
+            rank: i % 8 === 0 ? 0 : i % 4 === 0 ? 1 : 2,
+            time: formatTime(point.arrival),
+          },
+          geometry: { type: 'Point' as const, coordinates: [point.lon, point.lat] },
+        })),
+      ),
+    })
+    const bounds = new maplibregl.LngLatBounds()
+    for (const route of plan.routes) {
+      for (const section of route.sections) for (const point of section.coordinates) bounds.extend(point)
+    }
+    map.fitBounds(bounds, { padding: fitPadding(map), duration: 900 })
+  }, [map, plan])
+
+  useEffect(() => {
+    if (!map) return
+    const isSelected: ExpressionSpecification = ['==', ['get', 'route'], selected]
+    map.setFilter('route-other-casing', ['!', isSelected])
+    map.setFilter('route-other', ['!', isSelected])
+    map.setFilter('route-casing', isSelected)
+    map.setFilter('route-line', isSelected)
+    map.setFilter('checkpoint', isSelected)
+    map.setFilter('checkpoint-time', isSelected)
+  }, [map, plan, selected])
+
+  // Start and end pins
+  useEffect(() => {
+    if (!map || !plan) return
+    const points = plan.routes[0].checkpoints
+    const pins = [points[0], points[points.length - 1]].map((point, i) => {
+      const element = document.createElement('div')
+      element.className = 'pin'
+      element.textContent = i ? 'B' : 'A'
+      return new maplibregl.Marker({ element }).setLngLat([point.lon, point.lat]).addTo(map)
+    })
+    return () => pins.forEach((pin) => pin.remove())
+  }, [map, plan])
+
+  // Details of the checkpoint under the pointer or picked in the list
+  useEffect(() => {
+    if (!map || !plan || focused === null) return
+    const point = plan.routes[selected].checkpoints[focused]
+    if (!point) return
+    const content = document.createElement('div')
+    const lines: [string, string][] = [
+      ['popup-risk', RISK_LABEL[point.risk]],
+      ['popup-time', `Mile ${formatMiles(point.mile).replace(' mi', '')}, ${formatMoment(point.arrival)}`],
+      ['popup-weather', formatWeather(point)],
+    ]
+    if (point.load_rule) lines.push(['popup-rule', `Load rule: ${point.load_rule}`])
+    for (const [className, text] of lines) {
+      const line = document.createElement('div')
+      line.className = className
+      line.textContent = text
+      if (className === 'popup-risk') line.style.setProperty('--risk', RISK_COLOR[point.risk])
+      content.append(line)
+    }
+    const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 12, maxWidth: '260px' })
+      .setLngLat([point.lon, point.lat])
+      .setDOMContent(content)
+      .addTo(map)
+    return () => {
+      popup.remove()
+    }
+  }, [map, plan, selected, focused])
+
+  return (
+    <div className="map-canvas" ref={container}>
+      {failed && <p className="map-error">The map background could not load. Reload the page to try again.</p>}
+    </div>
+  )
+}
+
+function fitPadding(map: maplibregl.Map) {
+  const { clientWidth, clientHeight } = map.getContainer()
+  return {
+    top: Math.min(48, clientHeight * 0.1),
+    bottom: Math.min(48, clientHeight * 0.1),
+    left: Math.min(48, clientWidth * 0.08),
+    right: Math.min(56, clientWidth * 0.12),
+  }
+}
+
+function addLayers(map: maplibregl.Map) {
+  map.addSource('routes', { type: 'geojson', data: EMPTY })
+  map.addSource('checkpoints', { type: 'geojson', data: EMPTY })
+  const firstLabel = map.getStyle().layers.find((layer) => layer.type === 'symbol')?.id
+  const line = (id: string, color: string | ExpressionSpecification, width: number, opacity = 1) =>
+    map.addLayer(
+      {
+        id,
+        type: 'line',
+        source: 'routes',
+        layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: { 'line-color': color, 'line-width': width, 'line-opacity': opacity },
+      },
+      firstLabel,
+    )
+  line('route-other-casing', '#ffffff', 6, 0.9)
+  line('route-other', riskColor, 3, 0.6)
+  line('route-casing', '#17324a', 9)
+  line('route-line', riskColor, 5)
+  map.addLayer({
+    id: 'checkpoint',
+    type: 'circle',
+    source: 'checkpoints',
+    paint: {
+      'circle-color': riskColor,
+      'circle-stroke-color': '#ffffff',
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, 3, 7, 6, 10, 8],
+      'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 3, 1, 7, 2],
+    },
+  })
+  map.addLayer({
+    id: 'checkpoint-time',
+    type: 'symbol',
+    source: 'checkpoints',
+    layout: {
+      'text-field': ['get', 'time'],
+      'text-font': ['Noto Sans Regular'],
+      'text-size': 11,
+      'text-variable-anchor': ['bottom', 'top', 'left', 'right'],
+      'text-radial-offset': 0.9,
+      'text-padding': 16,
+      'symbol-sort-key': ['get', 'rank'],
+      'text-optional': true,
+    },
+    paint: { 'text-color': '#17324a', 'text-halo-color': '#ffffff', 'text-halo-width': 1.6 },
+  })
+}
+
+function addHandlers(map: maplibregl.Map, latest: { current: Props }) {
+  const pointer = (on: boolean) => () => {
+    map.getCanvas().style.cursor = on ? 'pointer' : ''
+  }
+  for (const id of ['route-other', 'route-other-casing']) {
+    map.on('mouseenter', id, pointer(true))
+    map.on('mouseleave', id, pointer(false))
+  }
+  const focus = (event: maplibregl.MapLayerMouseEvent) => {
+    const index = event.features?.[0]?.properties.index
+    if (typeof index === 'number' && index !== latest.current.focused) latest.current.onFocus(index)
+    pointer(true)()
+  }
+  map.on('mousemove', 'checkpoint', focus)
+  map.on('mouseleave', 'checkpoint', () => {
+    pointer(false)()
+    latest.current.onFocus(null)
+  })
+  map.on('click', (event) => {
+    const { x, y } = event.point
+    const near: [[number, number], [number, number]] = [[x - 8, y - 8], [x + 8, y + 8]]
+    const [checkpoint] = map.queryRenderedFeatures(near, { layers: ['checkpoint'] })
+    if (checkpoint) return latest.current.onFocus(checkpoint.properties.index)
+    const [route] = map.queryRenderedFeatures(near, { layers: ['route-other'] })
+    if (route) latest.current.onSelect(route.properties.route)
+    else latest.current.onFocus(null)
+  })
+}
