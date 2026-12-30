@@ -9,8 +9,10 @@ from .geometry import MILES_PER_DEGREE, Path, Point
 from .risk import severity
 
 FORECAST_HOURS = 48
-MAX_CELLS = 170
-STEPS = (0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.75, 1.0)
+# Open-Meteo allows 600 forecasts a minute. Checkpoints use up to 200, so two new trips fit.
+MAX_CELLS = 100
+# Close together, so a long trip gets the finest grid that fits. The last two are coast to coast.
+STEPS = (*(round(0.05 * n, 2) for n in range(1, 21)), 1.25, 1.5)
 MIN_HALF_WIDTH_MILES = 12
 
 
@@ -36,7 +38,8 @@ def build(paths: list[Path]) -> Corridor:
 
 
 def _cells(paths: list[Path], step: float) -> set[tuple[int, int]]:
-    half_width = max(MIN_HALF_WIDTH_MILES, step * MILES_PER_DEGREE * 0.9)
+    # Just over one step, so there are forecasts on both sides of the road.
+    half_width = max(MIN_HALF_WIDTH_MILES, step * MILES_PER_DEGREE * 1.01)
     cells: set[tuple[int, int]] = set()
     for path in paths:
         stride = step * MILES_PER_DEGREE / 3
