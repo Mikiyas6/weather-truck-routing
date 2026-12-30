@@ -1,3 +1,5 @@
+from datetime import datetime
+
 import httpx
 import pytest
 from django.core.cache import cache
@@ -57,3 +59,19 @@ def osrm(*routes):
         200,
         json={"code": "Ok", "routes": [{"legs": [{"steps": s} for s in legs]} for legs in routes]},
     )
+
+
+def open_meteo(request, **values):
+    """A forecast with the same value in every hour, or a function of the hour's epoch."""
+    params = request.url.params
+    first, last = (
+        int(datetime.fromisoformat(params[key] + "+00:00").timestamp())
+        for key in ("start_hour", "end_hour")
+    )
+    times = list(range(first, last + 1, 3600))
+    hourly = {"time": times}
+    for variable in params["hourly"].split(","):
+        value = values.get(variable, 0.0)
+        hourly[variable] = [value(t) if callable(value) else value for t in times]
+    places = [{"hourly": hourly} for _ in params["latitude"].split(",")]
+    return httpx.Response(200, json=places if len(places) > 1 else places[0])
