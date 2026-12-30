@@ -30,4 +30,7 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [],
     "DEFAULT_PERMISSION_CLASSES": [],
     "UNAUTHENTICATED_USER": None,
+    "EXCEPTION_HANDLER": "planner.views.exception_handler",
 }
+
+HTTP_USER_AGENT = "weather-truck-routing/1.0"
