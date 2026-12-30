@@ -1,4 +1,7 @@
-"""Hourly forecasts from Open-Meteo, looked up by place and time."""
+"""Hourly forecasts from Open-Meteo, looked up by place and time.
+
+Trips that already left use Open-Meteo's archive of past forecasts. It has the same format.
+"""
 
 import math
 from collections.abc import Iterable
@@ -16,6 +19,7 @@ from .risk import Weather
 
 HOUR = 3600
 FORECAST_DAYS = 15
+ARCHIVE_START = datetime(2022, 1, 1, tzinfo=UTC)
 CACHE_SECONDS = 30 * 60
 PLACES_PER_REQUEST = 80
 # Open-Meteo counts every place against its limit, so nearby checkpoints share one forecast.
@@ -54,7 +58,14 @@ class Forecast:
         )
 
 
-def check_horizon(end: datetime) -> None:
+def is_past(departure: datetime) -> bool:
+    """An hour of grace, so a trip that is just leaving still counts as current."""
+    return departure < datetime.now(UTC) - timedelta(hours=1)
+
+
+def check_range(start: datetime, end: datetime) -> None:
+    if start < ARCHIVE_START:
+        raise PlannerError("Past weather is only available from January 2022.")
     if end > datetime.now(UTC) + timedelta(days=FORECAST_DAYS):
         raise PlannerError(
             f"Forecasts only reach {FORECAST_DAYS} days ahead. Choose an earlier departure."
@@ -83,9 +94,10 @@ def fetch(points: list[Point], start: datetime, end: datetime) -> list[Forecast]
         missing[i : i + PLACES_PER_REQUEST] for i in range(0, len(missing), PLACES_PER_REQUEST)
     ]
     if batches:
+        url = settings.OPEN_METEO_ARCHIVE_URL if is_past(start) else settings.OPEN_METEO_URL
         with ThreadPoolExecutor(len(batches)) as pool:
             for batch, forecasts in zip(
-                batches, pool.map(lambda b: _request(b, first, last), batches), strict=True
+                batches, pool.map(lambda b: _request(b, first, last, url), batches), strict=True
             ):
                 found.update(zip(batch, forecasts, strict=True))
         cache.set_many({keys[cell]: found[cell] for cell in missing}, CACHE_SECONDS)
@@ -96,10 +108,10 @@ def _snap(point: Point, size: float) -> Point:
     return round(round(point[0] / size) * size, 3), round(round(point[1] / size) * size, 3)
 
 
-def _request(cells: list[Point], first: int, last: int) -> list[Forecast]:
+def _request(cells: list[Point], first: int, last: int, url: str) -> list[Forecast]:
     data = get_json(
         "weather",
-        f"{settings.OPEN_METEO_URL}/v1/forecast",
+        f"{url}/v1/forecast",
         {
             "latitude": ",".join(str(lat) for lat, _ in cells),
             "longitude": ",".join(str(lon) for _, lon in cells),

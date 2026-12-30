@@ -38,13 +38,11 @@ def plan(trip: Trip) -> dict:
     if haversine_miles(trip.origin, trip.destination) < 1:
         raise PlannerError("The origin and destination are less than a mile apart.")
     departure = trip.departure.replace(tzinfo=zone_at(trip.origin)).astimezone(UTC)
-    if departure < datetime.now(UTC) - timedelta(hours=1):
-        raise PlannerError("The departure time has already passed at the origin.")
-    weather.check_horizon(departure)
+    weather.check_range(departure, departure)
 
     routes = routing.find_routes(trip.origin, trip.destination)
     longest = max(route.path.duration_seconds for route in routes)
-    weather.check_horizon(departure + timedelta(seconds=longest))
+    weather.check_range(departure, departure + timedelta(seconds=longest))
 
     checkpoints = [make_checkpoints(route.path, trip.interval_miles) for route in routes]
     stops = _forecast_stops(checkpoints, departure, longest, trip.load_lb)
@@ -63,6 +61,7 @@ def plan(trip: Trip) -> dict:
         "load_lb": trip.load_lb,
         "interval_miles": trip.interval_miles,
         "recommended": None if best.is_closed else 0,
+        "past": weather.is_past(departure),
         "explanation": explain(best, [scores[i] for i in order[1:]]),
         "routes": [
             _route_json(routes[i], stops[i], scores[i], departure, trip.destination) for i in order

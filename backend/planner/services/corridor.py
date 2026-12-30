@@ -68,7 +68,7 @@ def _cells(paths: list[Path], step: float) -> set[tuple[int, int]]:
 def heatmap(corridor: Corridor, departure: datetime, load_lb: float) -> dict:
     """Risk, wind, rain and snow for every cell, for hours 0 to 48 after departure."""
     end = departure + timedelta(hours=FORECAST_HOURS)
-    weather.check_horizon(end)
+    weather.check_range(departure, end)
     forecasts = weather.fetch(corridor.points, departure, end)
     times = [departure.timestamp() + hour * 3600 for hour in range(FORECAST_HOURS + 1)]
     layers = {"risk": [], "wind": [], "rain": [], "snow": []}
