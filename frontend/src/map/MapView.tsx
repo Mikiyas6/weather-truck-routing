@@ -3,11 +3,13 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import * as maplibregl from 'maplibre-gl'
 import type { ExpressionSpecification, GeoJSONSource } from 'maplibre-gl'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
-import type { Plan } from '../api.ts'
+import type { Heatmap, LayerName, Plan } from '../api.ts'
 import { formatMiles, formatMoment, formatTime, formatWeather } from '../format.ts'
 import { RISK_COLOR, RISK_LABEL, RISK_LEVELS } from '../risk.ts'
+import { HeatmapImage } from './heatmapImage.ts'
+import { truckTracker } from './path.ts'
 
 maplibregl.setWorkerUrl(workerUrl)
 
@@ -25,13 +27,16 @@ const riskColor = [
 interface Props {
   plan: Plan | null
   selected: number
+  heatmap: Heatmap | null
+  layer: LayerName
+  hour: number
   focused: number | null
   onSelect: (route: number) => void
   onFocus: (checkpoint: number | null) => void
 }
 
 export default function MapView(props: Props) {
-  const { plan, selected, focused } = props
+  const { plan, selected, heatmap, layer, hour, focused } = props
   const container = useRef<HTMLDivElement>(null)
   const [map, setMap] = useState<maplibregl.Map | null>(null)
   const [failed, setFailed] = useState(false)
@@ -134,6 +139,57 @@ export default function MapView(props: Props) {
     return () => pins.forEach((pin) => pin.remove())
   }, [map, plan])
 
+  // Heatmap
+  const image = useMemo(() => (heatmap ? new HeatmapImage(heatmap) : null), [heatmap])
+  useEffect(() => {
+    if (!map || !image) return
+    map.addSource('heatmap', {
+      type: 'canvas',
+      canvas: image.canvas,
+      coordinates: image.corners,
+      animate: false,
+    })
+    map.addLayer(
+      { id: 'heatmap', type: 'raster', source: 'heatmap', paint: { 'raster-fade-duration': 0 } },
+      'route-other-casing',
+    )
+    return () => {
+      map.removeLayer('heatmap')
+      map.removeSource('heatmap')
+    }
+  }, [map, image])
+  useEffect(() => {
+    if (!map || !image) return
+    image.draw(layer, hour)
+    // Uploads the new picture once, without redrawing the map all the time.
+    const source = map.getSource<maplibregl.CanvasSource>('heatmap')!
+    source.play()
+    source.pause()
+    map.triggerRepaint()
+  }, [map, image, layer, hour])
+
+  // The truck at the slider's hour
+  const truck = useRef<maplibregl.Marker | null>(null)
+  const track = useMemo(
+    () => (plan ? truckTracker(plan.routes[selected], plan.departure.utc) : null),
+    [plan, selected],
+  )
+  useEffect(() => {
+    if (!map || !plan) return
+    const element = document.createElement('div')
+    element.className = 'truck'
+    element.innerHTML =
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6h12v10H2zM15 9h4l3 4v3h-7z"/><circle cx="6.5" cy="17.5" r="2"/><circle cx="18" cy="17.5" r="2"/></svg>'
+    truck.current = new maplibregl.Marker({ element }).setLngLat([0, 0]).addTo(map)
+    return () => {
+      truck.current?.remove()
+      truck.current = null
+    }
+  }, [map, plan])
+  useEffect(() => {
+    if (track) truck.current?.setLngLat(track(hour))
+  }, [map, track, hour])
+
   // Details of the checkpoint under the pointer or picked in the list
   useEffect(() => {
     if (!map || !plan || focused === null) return
@@ -171,9 +227,10 @@ export default function MapView(props: Props) {
 
 function fitPadding(map: maplibregl.Map) {
   const { clientWidth, clientHeight } = map.getContainer()
+  // Leaves room for the timeline at the bottom.
   return {
     top: Math.min(48, clientHeight * 0.1),
-    bottom: Math.min(48, clientHeight * 0.1),
+    bottom: Math.min(170, clientHeight * 0.38),
     left: Math.min(48, clientWidth * 0.08),
     right: Math.min(56, clientWidth * 0.12),
   }

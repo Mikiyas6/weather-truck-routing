@@ -1,18 +1,23 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 
-import { fetchPlan } from './api.ts'
-import type { Plan, TripRequest } from './api.ts'
+import { fetchHeatmap, fetchPlan } from './api.ts'
+import type { Heatmap, LayerName, Plan, TripRequest } from './api.ts'
 import { Results } from './components/Results.tsx'
+import { Timeline } from './components/Timeline.tsx'
 import { TripForm } from './components/TripForm.tsx'
 
 const MapView = lazy(() => import('./map/MapView.tsx'))
 
 export default function App() {
   const [plan, setPlan] = useState<Plan | null>(null)
+  const [heatmap, setHeatmap] = useState<Heatmap | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [heatmapError, setHeatmapError] = useState('')
   const [selected, setSelected] = useState(0)
   const [focused, setFocused] = useState<number | null>(null)
+  const [layer, setLayer] = useState<LayerName>('risk')
+  const [hour, setHour] = useState(0)
   const running = useRef<AbortController | null>(null)
 
   useEffect(() => () => running.current?.abort(), [])
@@ -24,11 +29,21 @@ export default function App() {
     const { signal } = controller
     setBusy(true)
     setError('')
+    setHeatmapError('')
     try {
-      setPlan(await fetchPlan(trip, signal))
+      const next = await fetchPlan(trip, signal)
+      setPlan(next)
+      setHeatmap(null)
       setSelected(0)
       setFocused(null)
+      setHour(0)
       setBusy(false)
+      try {
+        const map = await fetchHeatmap(next, signal)
+        setHeatmap(map)
+      } catch (problem) {
+        if (!signal.aborted) setHeatmapError((problem as Error).message)
+      }
     } catch (problem) {
       if (signal.aborted) return
       setError((problem as Error).message)
@@ -63,8 +78,28 @@ export default function App() {
       </aside>
       <main className="map">
         <Suspense fallback={<p className="map-loading">Loading the map…</p>}>
-          <MapView plan={plan} selected={selected} focused={focused} onSelect={select} onFocus={setFocused} />
+          <MapView
+            plan={plan}
+            selected={selected}
+            heatmap={heatmap}
+            layer={layer}
+            hour={hour}
+            focused={focused}
+            onSelect={select}
+            onFocus={setFocused}
+          />
         </Suspense>
+        {plan && (
+          <Timeline
+            plan={plan}
+            heatmap={heatmap}
+            error={heatmapError}
+            layer={layer}
+            hour={hour}
+            onLayer={setLayer}
+            onHour={setHour}
+          />
+        )}
       </main>
     </div>
   )
