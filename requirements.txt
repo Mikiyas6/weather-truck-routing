@@ -1,3 +1,5 @@
 Django>=5.2,<5.3
 djangorestframework>=3.16,<4
 httpx>=0.28,<1
+tzfpy>=1.0,<2
+tzdata
