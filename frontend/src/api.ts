@@ -1,0 +1,92 @@
+import type { RiskLevel } from './risk.ts'
+
+export interface Place {
+  label: string
+  lat: number
+  lon: number
+}
+
+/** A moment, with the wall clock where it happens. */
+export interface Moment {
+  utc: string
+  local: string
+  zone: string
+}
+
+export interface Checkpoint {
+  mile: number
+  lat: number
+  lon: number
+  arrival: Moment
+  risk: RiskLevel
+  causes: ('wind' | 'rain' | 'snow')[]
+  load_rule: string | null
+  wind_mph: number
+  gust_mph: number
+  rain_in_hr: number
+  snow_in_hr: number
+}
+
+export interface Route {
+  name: string
+  miles: number
+  minutes: number
+  arrival: Moment
+  closed: boolean
+  average_risk: number
+  worst: RiskLevel
+  miles_by_risk: Record<RiskLevel, number>
+  sections: { risk: RiskLevel; coordinates: [number, number][] }[]
+  checkpoints: Checkpoint[]
+}
+
+export interface Plan {
+  departure: Moment
+  load_lb: number
+  interval_miles: number
+  recommended: number | null
+  explanation: string
+  routes: Route[]
+}
+
+export interface TripRequest {
+  origin: Place
+  destination: Place
+  departure: string
+  load_lb: number
+  interval_miles: number
+}
+
+export async function searchPlaces(query: string, signal: AbortSignal): Promise<Place[]> {
+  const data = await request<{ results: Place[] }>(
+    `/api/places/?q=${encodeURIComponent(query)}`,
+    { signal },
+  )
+  return data.results
+}
+
+export function fetchPlan(trip: TripRequest, signal: AbortSignal): Promise<Plan> {
+  const at = ({ lat, lon }: Place) => ({ lat, lon })
+  return post('/api/plan/', { ...trip, origin: at(trip.origin), destination: at(trip.destination) }, signal)
+}
+
+function post<T>(url: string, body: unknown, signal: AbortSignal): Promise<T> {
+  return request(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  })
+}
+
+async function request<T>(url: string, init: RequestInit): Promise<T> {
+  const response = await fetch(url, init).catch((error: unknown) => {
+    if (init.signal?.aborted) throw error
+    throw new Error('Could not reach the server. Check your connection and try again.')
+  })
+  const data = await response.json().catch(() => null)
+  if (!response.ok) {
+    throw new Error(data?.detail ?? 'Some trip details are not valid. Check them and try again.')
+  }
+  return data as T
+}
