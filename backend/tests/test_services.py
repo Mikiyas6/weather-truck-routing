@@ -1,13 +1,13 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
 
-from planner.services import routing
-from planner.services.errors import PlannerError
+from planner.services import routing, weather
+from planner.services.errors import PlannerError, UpstreamError
 from planner.services.geometry import Path, haversine_miles
 
-from .conftest import osrm, step
+from .conftest import open_meteo, osrm, step
 
 START = datetime(2027, 1, 5, 14, 20, tzinfo=UTC)
 
@@ -17,6 +17,57 @@ def line(points, mph=60):
     for a, b in zip(points, points[1:], strict=False):
         miles.append(miles[-1] + haversine_miles(a, b))
     return Path(points, miles, [m / mph * 3600 for m in miles])
+
+
+# Weather
+
+
+def test_wind_is_interpolated_and_rain_uses_the_hour_that_contains_the_moment():
+    forecast = weather.Forecast(0, [10, 20, 30], [15, 25, 35], [0.1, 0.2, 0.3], [0, 1, 2])
+    result = forecast.at(1.5 * 3600)
+    assert (result.wind_mph, result.gust_mph) == (25, 30)
+    assert (result.rain_in_hr, result.snow_in_hr) == (0.3, 2)
+
+
+def test_time_outside_the_forecast_is_an_error():
+    with pytest.raises(PlannerError):
+        weather.Forecast(0, [1, 1], [1, 1], [0, 0], [0, 0]).at(3 * 3600)
+
+
+def test_fetch_adds_showers_to_rain(upstream):
+    upstream(lambda r: open_meteo(r, rain=0.1, showers=0.2, wind_speed_10m=12, snowfall=0.4))
+    [forecast] = weather.fetch([(40, -100)], START, START + timedelta(hours=3))
+    result = forecast.at(START.timestamp())
+    assert result.rain_in_hr == pytest.approx(0.3)
+    assert (result.wind_mph, result.snow_in_hr) == (12, 0.4)
+
+
+def test_nearby_points_share_a_forecast_and_the_cache_is_reused(upstream):
+    asked = []
+
+    def handler(request):
+        asked.append(len(request.url.params["latitude"].split(",")))
+        return open_meteo(request)
+
+    upstream(handler)
+    points = [(40.0, -100.0), (40.001, -100.001), (41.0, -100.0)]
+    assert len(weather.fetch(points, START, START + timedelta(hours=3))) == 3
+    weather.fetch(points, START, START + timedelta(hours=3))
+    assert asked == [2]
+
+
+def test_gaps_in_the_forecast_never_pass_as_calm_weather(upstream):
+    upstream(lambda r: open_meteo(r, wind_speed_10m=None))
+    with pytest.raises(UpstreamError):
+        weather.fetch([(40, -100)], START, START + timedelta(hours=3))
+
+
+def test_request_limit_is_reported(upstream):
+    calls = []
+    upstream(lambda r: calls.append(1) or httpx.Response(429, json={}))
+    with pytest.raises(UpstreamError, match="limit"):
+        weather.fetch([(40, -100)], START, START + timedelta(hours=3))
+    assert len(calls) == 3
 
 
 # Routing
