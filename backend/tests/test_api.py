@@ -77,6 +77,27 @@ def test_sections_join_up_and_checkpoints_cover_the_route(upstream):
         assert route["checkpoints"][-1]["mile"] == route["miles"]
 
 
+@pytest.mark.parametrize(
+    ("departure", "host", "past"),
+    [
+        ("2025-12-17T04:00", "historical-forecast-api.open-meteo.com", True),
+        (None, "api.open-meteo.com", False),
+    ],
+)
+def test_past_trips_use_the_archive(upstream, departure, host, past):
+    hosts = set()
+
+    def record(request):
+        if "route" not in request.url.path:
+            hosts.add(request.url.host)
+        return windy_in_the_south(request)
+
+    upstream(record)
+    data = post("/api/plan/", trip(**({"departure": departure} if departure else {}))).json()
+    assert data["past"] is past
+    assert hosts == {host}
+
+
 def test_nothing_is_recommended_when_every_route_is_closed(upstream):
     def storm(request):
         if "route" in request.url.path:
@@ -108,7 +129,7 @@ def test_bad_input_is_rejected(changes):
 @pytest.mark.parametrize(
     ("changes", "message"),
     [
-        ({"departure": "2020-01-01T08:00"}, "already passed"),
+        ({"departure": "2020-01-01T08:00"}, "from January 2022"),
         ({"departure": "2099-01-01T08:00"}, "only reach"),
         ({"destination": CHICAGO}, "less than a mile"),
     ],
