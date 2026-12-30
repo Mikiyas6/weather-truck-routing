@@ -2,6 +2,44 @@ import type { Route } from '../api.ts'
 
 const RADIANS = Math.PI / 180
 
+export type LngLat = [number, number]
+
+export interface LabelSpot {
+  position: LngLat
+  /** The route runs north of the nearest other one, so its label goes above the line. */
+  above: boolean
+}
+
+/** Where to write each route's summary: the point furthest from the other routes. */
+export function labelSpots(routes: Route[]): LabelSpot[] {
+  const samples = routes.map((route) => {
+    const line = route.sections.flatMap((section) => section.coordinates)
+    return Array.from({ length: 49 }, (_, i) => line[Math.round(((i + 6) / 60) * (line.length - 1))])
+  })
+  return samples.map((own, route) => {
+    const others = samples.flatMap((points, i) => (i === route ? [] : points))
+    let best = { position: own[24], above: true }
+    let widest = -1
+    for (const position of own) {
+      let nearest = Infinity
+      let above = true
+      for (const other of others) {
+        const dx = (other[0] - position[0]) * Math.cos(position[1] * RADIANS)
+        const gap = Math.hypot(dx, other[1] - position[1])
+        if (gap < nearest) {
+          nearest = gap
+          above = position[1] >= other[1]
+        }
+      }
+      if (nearest > widest && nearest < Infinity) {
+        widest = nearest
+        best = { position, above }
+      }
+    }
+    return best
+  })
+}
+
 /** Returns a function that gives the truck's position a number of hours after departure. */
 export function truckTracker(route: Route, departureUtc: string): (hour: number) => [number, number] {
   const line = route.sections.flatMap((s, i) => (i ? s.coordinates.slice(1) : s.coordinates))
