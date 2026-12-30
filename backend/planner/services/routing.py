@@ -41,6 +41,12 @@ FALLBACKS = (Limits(shared=0.75, detour=1.75), Limits(shared=0.9, detour=1.75))
 
 CELL_DEGREES = 0.02  # About 1.4 miles, used to compare routes.
 
+# Both directions of a highway count as the same place.
+SAME_PLACE_MILES = 0.15
+SAME_PLACE_DEGREES = 0.003  # At least that many miles in both directions, anywhere in the US.
+DETOUR_STEP = 0.1
+SHORTEST_DETOUR_MILES = 1.0
+
 
 @dataclass(frozen=True)
 class Route:
@@ -116,7 +122,7 @@ def _parse(data: dict) -> Route:
         raise PlannerError("The origin and destination are the same place.")
     path = Path(points, miles, seconds)
     if via_index is not None:
-        path = remove_spur(path, via_index)
+        path = remove_detour(path, via_index)
     return Route(path, _describe(roads))
 
 
@@ -134,24 +140,30 @@ def _describe(roads: Counter[str]) -> str:
     return "via " + ", ".join(main[:3]) if main else "Local roads"
 
 
-def remove_spur(path: Path, via_index: int) -> Path:
-    """Cuts the out-and-back a route makes to touch a side point that is off the main road.
+def remove_detour(path: Path, via_index: int) -> Path:
+    """Cuts the detour a route makes only to touch a side point that is off its way.
 
-    Walks away from the point in both directions at the same pace. While the two positions stay
-    next to each other, the route is only retracing its own way, and that part can go.
+    If the route comes back after the side point to a place it already passed before it, everything
+    in between was driven for nothing. The longest such stretch goes.
     """
-    step, near, patience = 0.05, 0.15, 1.5
     middle = path.miles[via_index]
-    reach, retraced = step, 0.0
-    while reach <= min(middle, path.length_miles - middle) and reach <= retraced + patience:
-        before, _ = path.at(middle - reach)
-        after, _ = path.at(middle + reach)
-        if haversine_miles(before, after) <= near:
-            retraced = reach
-        reach += step
-    if retraced <= 2 * near:
-        return path  # Any two roads that meet are this close at the start.
-    start, end = middle - retraced, middle + retraced
+    passed: dict[tuple[int, int], list[float]] = {}
+    for mile in _marks(path, DETOUR_STEP):
+        if mile < middle:
+            passed.setdefault(_cell(path.at(mile)[0], SAME_PLACE_DEGREES), []).append(mile)
+    start = end = middle
+    for mile in _marks(path, DETOUR_STEP):
+        if mile <= middle:
+            continue
+        point = path.at(mile)[0]
+        row, column = _cell(point, SAME_PLACE_DEGREES)
+        for cell in ((row + r, column + c) for r in (-1, 0, 1) for c in (-1, 0, 1)):
+            for before in passed.get(cell, ()):
+                near = haversine_miles(path.at(before)[0], point) <= SAME_PLACE_MILES
+                if near and mile - before > end - start:
+                    start, end = before, mile
+    if end - start < SHORTEST_DETOUR_MILES:
+        return path  # The road just before and after the side point is always this close.
     (start_point, start_seconds), (end_point, end_seconds) = path.at(start), path.at(end)
     cut_miles, cut_seconds = end - start, end_seconds - start_seconds
     head = [i for i, mile in enumerate(path.miles) if mile < start]
@@ -193,5 +205,5 @@ def _marks(path: Path, step: float) -> list[float]:
     return [i * step for i in range(int(path.length_miles / step) + 1)] + [path.length_miles]
 
 
-def _cell(point: Point) -> tuple[int, int]:
-    return round(point[0] / CELL_DEGREES), round(point[1] / CELL_DEGREES)
+def _cell(point: Point, size: float = CELL_DEGREES) -> tuple[int, int]:
+    return round(point[0] / size), round(point[1] / size)
