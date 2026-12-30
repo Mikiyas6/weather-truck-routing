@@ -1,11 +1,13 @@
+import math
 from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
 
-from planner.services import geocoding, routing, weather
+from planner.services import corridor, geocoding, routing, weather
 from planner.services.errors import PlannerError, UpstreamError
 from planner.services.geometry import Path, haversine_miles
+from planner.services.risk import Weather, assess, severity
 
 from .conftest import open_meteo, osrm, step
 
@@ -68,6 +70,35 @@ def test_request_limit_is_reported(upstream):
     with pytest.raises(UpstreamError, match="limit"):
         weather.fetch([(40, -100)], START, START + timedelta(hours=3))
     assert len(calls) == 3
+
+
+# Heatmap
+
+
+@pytest.mark.parametrize("load", [20_000, 35_000, 45_000])
+def test_heatmap_severity_agrees_with_the_checkpoint_level(load):
+    for wind in range(0, 70):
+        for rain in (0, 0.09, 0.1, 0.3, 0.7, 1.0, 1.2):
+            for snow in (0, 0.5, 1.5, 3.0, 3.5):
+                conditions = Weather(wind, wind, rain, snow)
+                level = assess(conditions, load).risk
+                assert math.floor(severity(conditions, load)) == level
+
+
+def test_corridor_surrounds_the_route_and_stays_small():
+    path = line([(40, -100 + i * 0.1) for i in range(101)])
+    grid = corridor.build([path])
+    assert len(grid.cells) <= corridor.MAX_CELLS
+    rows = [lat for lat, _ in grid.points]
+    assert min(rows) < 40 < max(rows)
+
+
+def test_heatmap_has_a_value_for_hours_0_to_48(upstream):
+    upstream(lambda r: open_meteo(r, wind_speed_10m=40))
+    departure = datetime.now(UTC) + timedelta(hours=5)
+    result = corridor.heatmap(corridor.Corridor(0.5, [(80, -200), (81, -200)]), departure, 45_000)
+    assert [len(cell) for cell in result["layers"]["wind"]] == [49, 49]
+    assert result["layers"]["risk"][0][0] == 3.5  # High wind, raised to Severe by the load.
 
 
 # Routing
