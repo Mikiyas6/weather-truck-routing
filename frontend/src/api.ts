@@ -49,8 +49,13 @@ export interface Plan {
   departure: Moment
   load_lb: number
   interval_miles: number
+  /** The trip has already left, so the weather comes from the archive. */
+  past: boolean
   recommended: number | null
   explanation: string
+  /** What the recommended route costs in time. Empty when it is also the fastest. */
+  trade_off: string
+  safer_departure: { hours: number; departure: Moment; gain: string } | null
   routes: Route[]
   corridor: Corridor
 }

@@ -1,14 +1,9 @@
 import { useState } from 'react'
 
 import type { Place, TripRequest } from '../api.ts'
-import { defaultDeparture } from '../format.ts'
 import { PlaceInput } from './PlaceInput.tsx'
 
 const INTERVALS = [10, 25, 50]
-const EXAMPLE: { origin: Place; destination: Place } = {
-  origin: { label: 'Chicago, Illinois', lat: 41.8756, lon: -87.6244 },
-  destination: { label: 'Denver, Colorado', lat: 39.7392, lon: -104.9849 },
-}
 
 function loadHint(load: number): string {
   if (load > 40_000) return 'Over 40,000 lb: 35 to 44 mph wind counts as Severe, and 45 mph or more as No Travel.'
@@ -17,36 +12,31 @@ function loadHint(load: number): string {
 }
 
 interface Props {
+  initial: TripRequest
   busy: boolean
-  hasPlan: boolean
   onSubmit: (trip: TripRequest) => void
 }
 
-export function TripForm({ busy, hasPlan, onSubmit }: Props) {
-  const [origin, setOrigin] = useState<Place | null>(EXAMPLE.origin)
-  const [destination, setDestination] = useState<Place | null>(EXAMPLE.destination)
-  const [departure, setDeparture] = useState(defaultDeparture)
-  const [load, setLoad] = useState('42000')
-  const [interval, setInterval] = useState(25)
+export function TripForm({ initial, busy, onSubmit }: Props) {
+  const [origin, setOrigin] = useState<Place | null>(initial.origin)
+  const [destination, setDestination] = useState<Place | null>(initial.destination)
+  const [departure, setDeparture] = useState(initial.departure)
+  const [load, setLoad] = useState(String(initial.load_lb))
+  const [interval, setInterval] = useState(initial.interval_miles)
   const [problem, setProblem] = useState('')
 
-  const submit = (every: number) => {
+  const submit = (event: React.FormEvent) => {
+    event.preventDefault()
     if (!origin || !destination) {
       setProblem('Pick the origin and destination from the suggestions.')
       return
     }
     setProblem('')
-    onSubmit({ origin, destination, departure, load_lb: Number(load), interval_miles: every })
+    onSubmit({ origin, destination, departure, load_lb: Number(load), interval_miles: interval })
   }
 
   return (
-    <form
-      className="trip-form"
-      onSubmit={(event) => {
-        event.preventDefault()
-        submit(interval)
-      }}
-    >
+    <form className="trip-form" onSubmit={submit}>
       <div className="places">
         <PlaceInput label="Origin" value={origin} onChange={setOrigin} />
         <PlaceInput label="Destination" value={destination} onChange={setDestination} />
@@ -99,10 +89,7 @@ export function TripForm({ busy, hasPlan, onSubmit }: Props) {
                 type="radio"
                 name="interval"
                 checked={interval === miles}
-                onChange={(event) => {
-                  setInterval(miles)
-                  if (hasPlan && event.target.form?.checkValidity()) submit(miles)
-                }}
+                onChange={() => setInterval(miles)}
               />
               <span>{miles} mi</span>
             </label>

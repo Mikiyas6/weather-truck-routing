@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
-import type { Heatmap, LayerName, Plan } from '../api.ts'
+import type { Heatmap, LayerName, Plan, Route } from '../api.ts'
 import { formatMoment } from '../format.ts'
 import { LAYER_UNIT, RISK_COLOR, RISK_LABEL, RISK_LEVELS, THRESHOLDS } from '../risk.ts'
+import { stretchesByHour } from '../stretches.ts'
+import type { Stretch } from '../stretches.ts'
 
 const LAYERS: { name: LayerName; label: string }[] = [
   { name: 'risk', label: 'Risk' },
@@ -15,6 +17,7 @@ const HOURS_PER_SECOND = 5
 
 interface Props {
   plan: Plan
+  route: Route
   heatmap: Heatmap | null
   error: string
   layer: LayerName
@@ -23,15 +26,18 @@ interface Props {
   onHour: React.Dispatch<React.SetStateAction<number>>
 }
 
-export function Timeline({ plan, heatmap, error, layer, hour, onLayer, onHour }: Props) {
+export function Timeline({ plan, route, heatmap, error, layer, hour, onLayer, onHour }: Props) {
   const [playing, setPlaying] = useState(false)
+  const drive = useMemo(() => stretchesByHour(route, plan.departure.utc), [route, plan])
+  const now = drive.find((stretch) => hour < stretch.to)
 
   useEffect(() => {
     if (!playing) return
     let frame = 0
     let last = performance.now()
     const tick = (now: number) => {
-      const elapsed = (now - last) / 1000
+      // Capped, so the forecast does not jump ahead after the tab was in the background.
+      const elapsed = Math.min((now - last) / 1000, 0.1)
       last = now
       onHour((current) => Math.min(current + elapsed * HOURS_PER_SECOND, HOURS))
       frame = requestAnimationFrame(tick)
@@ -79,7 +85,7 @@ export function Timeline({ plan, heatmap, error, layer, hour, onLayer, onHour }:
             disabled={!heatmap}
             aria-label="Hours after departure"
             aria-valuetext={`${Math.round(hour)} hours after departure`}
-            style={{ '--filled': `${(hour / HOURS) * 100}%` } as React.CSSProperties}
+            style={{ '--drive': driveGradient(drive) } as React.CSSProperties}
             onChange={(event) => {
               setPlaying(false)
               onHour(Number(event.target.value))
@@ -92,12 +98,22 @@ export function Timeline({ plan, heatmap, error, layer, hour, onLayer, onHour }:
         <output className="clock">
           <strong>+{Math.round(hour)} h</strong>
           <span>{formatMoment(clockAt(plan, hour))}</span>
+          <span className="truck-now">
+            {now ? <><i style={{ background: RISK_COLOR[now.risk] }} />{RISK_LABEL[now.risk]} at the truck</> : 'Truck has arrived'}
+          </span>
         </output>
       </div>
       {error ? <p className="error" role="alert">The weather map could not load. {error}</p>
         : !heatmap && <p className="note" role="status">Loading the weather map…</p>}
     </div>
   )
+}
+
+/** Colours the slider's track with the risk the truck meets at each hour of its drive. */
+function driveGradient(drive: Stretch[]): string {
+  const at = (hours: number) => `${Math.min((hours / HOURS) * 100, 100).toFixed(2)}%`
+  const stops = drive.map(({ risk, from, to }) => `${RISK_COLOR[risk]} ${at(from)} ${at(to)}`)
+  return `linear-gradient(90deg, ${stops.join(', ')}, #d5dde3 ${at(drive[drive.length - 1].to)})`
 }
 
 /** The origin's wall clock some hours after departure. */

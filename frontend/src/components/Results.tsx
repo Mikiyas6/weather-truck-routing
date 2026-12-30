@@ -1,5 +1,7 @@
+import { memo } from 'react'
+
 import type { Plan, Route } from '../api.ts'
-import { formatDuration, formatMiles, formatMoment, formatWeather } from '../format.ts'
+import { formatArrival, formatDuration, formatMiles, formatMoment, formatWeather } from '../format.ts'
 import { RISK_COLOR, RISK_LABEL, RISK_LEVELS } from '../risk.ts'
 import { RouteStrip } from './RouteStrip.tsx'
 
@@ -9,17 +11,32 @@ interface Props {
   focused: number | null
   onSelect: (route: number) => void
   onFocus: (checkpoint: number | null) => void
+  onLeaveLater: (departure: string) => void
 }
 
-export function Results({ plan, selected, focused, onSelect, onFocus }: Props) {
+// The slider changes the app's state on every frame. This list does not depend on it.
+export const Results = memo(function Results({ plan, selected, focused, onSelect, onFocus, onLeaveLater }: Props) {
   const best = plan.recommended === null ? null : plan.routes[plan.recommended]
   return (
     <div className="results">
       <div className={best ? 'verdict' : 'verdict verdict-stop'} role="status">
+        {plan.past && <p className="verdict-past">Looking back, with the archived forecast for that day</p>}
         <h2>{best ? `Take the route ${best.name}` : 'Do not travel at this time'}</h2>
         <p>{plan.explanation}</p>
-        {!best && <p>Choose a later departure and compare again. The routes below are listed from least bad to worst.</p>}
+        {plan.trade_off && <p>{plan.trade_off}</p>}
+        {!best && <p>The routes below are listed from least bad to worst.</p>}
       </div>
+      {plan.safer_departure && (
+        <div className="safer">
+          <p>
+            <strong>Leaving {plan.safer_departure.hours} h later</strong>, at{' '}
+            {formatMoment(plan.safer_departure.departure)}, {plan.safer_departure.gain}.
+          </p>
+          <button type="button" className="secondary" onClick={() => onLeaveLater(plan.safer_departure!.departure.local)}>
+            Compare then
+          </button>
+        </div>
+      )}
       {plan.routes.length < 3 && (
         <p className="note">Only {plan.routes.length} clearly different {plan.routes.length === 1 ? 'route exists' : 'routes exist'} for this trip.</p>
       )}
@@ -35,7 +52,7 @@ export function Results({ plan, selected, focused, onSelect, onFocus }: Props) {
       <Checkpoints route={plan.routes[selected]} focused={focused} onFocus={onFocus} />
     </div>
   )
-}
+})
 
 function RouteSummary({ route, recommended }: { route: Route; recommended: boolean }) {
   const risky = RISK_LEVELS.slice(1).reverse().filter((level) => route.miles_by_risk[level] >= 0.5)
@@ -50,7 +67,7 @@ function RouteSummary({ route, recommended }: { route: Route; recommended: boole
       <span className="route-facts">
         <strong>{formatDuration(route.minutes)}</strong>
         <span>{formatMiles(route.miles)}</span>
-        <span>arrives {formatMoment(route.arrival)}</span>
+        <span>arrives {formatArrival(route.arrival)}</span>
       </span>
       <span className="route-risk">
         {risky.length

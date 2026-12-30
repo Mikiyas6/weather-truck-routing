@@ -5,13 +5,21 @@ import type { Heatmap, LayerName, Plan, TripRequest } from './api.ts'
 import { Results } from './components/Results.tsx'
 import { Timeline } from './components/Timeline.tsx'
 import { TripForm } from './components/TripForm.tsx'
+import { TripSummary } from './components/TripSummary.tsx'
+import { defaultTrip, STORMS } from './examples.ts'
+import { fromQuery, toQuery } from './tripLink.ts'
 
 const MapView = lazy(() => import('./map/MapView.tsx'))
 
+// A trip in the page address is compared as soon as the page opens.
+const linkedTrip = fromQuery(window.location.search)
+
 export default function App() {
+  const [trip, setTrip] = useState(linkedTrip ?? defaultTrip)
+  const [editing, setEditing] = useState(!linkedTrip)
   const [plan, setPlan] = useState<Plan | null>(null)
   const [heatmap, setHeatmap] = useState<Heatmap | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState(linkedTrip !== null)
   const [error, setError] = useState('')
   const [heatmapError, setHeatmapError] = useState('')
   const [selected, setSelected] = useState(0)
@@ -20,16 +28,11 @@ export default function App() {
   const [hour, setHour] = useState(0)
   const running = useRef<AbortController | null>(null)
 
-  useEffect(() => () => running.current?.abort(), [])
-
-  const compare = useCallback(async (trip: TripRequest) => {
+  const load = useCallback(async (trip: TripRequest) => {
     running.current?.abort()
     const controller = new AbortController()
     running.current = controller
     const { signal } = controller
-    setBusy(true)
-    setError('')
-    setHeatmapError('')
     try {
       const next = await fetchPlan(trip, signal)
       setPlan(next)
@@ -47,9 +50,34 @@ export default function App() {
     } catch (problem) {
       if (signal.aborted) return
       setError((problem as Error).message)
+      setEditing(true)
       setBusy(false)
     }
   }, [])
+
+  const compare = useCallback(
+    (trip: TripRequest) => {
+      setTrip(trip)
+      setEditing(false)
+      setBusy(true)
+      setError('')
+      setHeatmapError('')
+      window.history.replaceState(null, '', toQuery(trip))
+      void load(trip)
+    },
+    [load],
+  )
+
+  useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect -- It only sets state once the answer is in.
+    if (linkedTrip) void load(linkedTrip)
+    return () => running.current?.abort()
+  }, [load])
+
+  const leaveLater = useCallback(
+    (departure: string) => compare({ ...trip, departure }),
+    [compare, trip],
+  )
 
   const select = useCallback((route: number) => {
     setSelected(route)
@@ -61,14 +89,27 @@ export default function App() {
       <aside className="panel">
         <header>
           <h1>Weather-Aware Truck Routing</h1>
-          <p>Compare routes by the weather your truck will meet on the way.</p>
+          <p>Compare routes by the weather on the way.</p>
         </header>
-        <TripForm busy={busy} hasPlan={plan !== null} onSubmit={compare} />
+        {editing
+          ? <TripForm initial={trip} busy={busy} onSubmit={compare} />
+          : <TripSummary trip={trip} onEdit={() => setEditing(true)} />}
         {error && <p className="error" role="alert">{error}</p>}
         {busy && <p className="progress" role="status">Finding routes and checking the weather at each stop…</p>}
+        {!plan && !busy && (
+          <section className="storms">
+            <h2>Or look back at a real storm</h2>
+            {STORMS.map(({ name, detail, trip }) => (
+              <button key={name} type="button" className="storm" onClick={() => compare(trip)}>
+                <strong>{name}</strong>
+                <span>{detail}</span>
+              </button>
+            ))}
+          </section>
+        )}
         {plan && !error && (
           <div className={busy ? 'is-stale' : undefined} aria-busy={busy}>
-            <Results plan={plan} selected={selected} focused={focused} onSelect={select} onFocus={setFocused} />
+            <Results plan={plan} selected={selected} focused={focused} onSelect={select} onFocus={setFocused} onLeaveLater={leaveLater} />
           </div>
         )}
         <footer>
@@ -92,6 +133,7 @@ export default function App() {
         {plan && (
           <Timeline
             plan={plan}
+            route={plan.routes[selected]}
             heatmap={heatmap}
             error={heatmapError}
             layer={layer}
