@@ -105,13 +105,15 @@ function post<T>(url: string, body: unknown, signal: AbortSignal): Promise<T> {
 }
 
 async function request<T>(url: string, init: RequestInit): Promise<T> {
-  const response = await fetch(url, init).catch((error: unknown) => {
+  const unreachable = (error: unknown) => {
     if (init.signal?.aborted) throw error
     throw new Error('Could not reach the server. Check your connection and try again.')
-  })
-  const data = await response.json().catch(() => null)
-  if (!response.ok) {
-    throw new Error(data?.detail ?? 'Some trip details are not valid. Check them and try again.')
   }
-  return data as T
+  const response = await fetch(url, init).catch(unreachable)
+  if (!response.ok) {
+    const problem = await response.json().catch(() => null)
+    throw new Error(problem?.detail ?? 'Some trip details are not valid. Check them and try again.')
+  }
+  // The connection can also drop here, after a good start and before the whole answer is in.
+  return response.json().catch(unreachable)
 }
