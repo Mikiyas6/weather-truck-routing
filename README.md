@@ -18,7 +18,8 @@ On a calm day every route is green, so these open two real storms from the forec
 - **[Snowstorm at Donner Pass, April 11, 2026](https://weather-truck-routing-sooty.vercel.app/?from=38.58%2C-121.49%2CSacramento%2C+California&to=39.5296%2C-119.8138%2CReno%2C+Nevada&leave=2026-04-11T19%3A00&load=38000&every=10)**. A 30 minute detour avoids the Severe snow.
 
 Then press **Change trip** and plan your own. The page address always holds the current trip, so any
-comparison can be shared as a link.
+comparison can be shared as a link. The browser's Back and Forward buttons move between the trips you
+compared, and the title at the top returns to the start page.
 
 - **Backend:** Python 3.12, Django 5.2, Django REST Framework. No database.
 - **Frontend:** React 19, TypeScript, Vite, MapLibre GL.

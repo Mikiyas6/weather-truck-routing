@@ -25,6 +25,26 @@ export function fromQuery(query: string): TripRequest | null {
   return { origin, destination, departure, load_lb, interval_miles }
 }
 
+/** What a browser history entry remembers besides its address. */
+export interface EntryState {
+  /** The form is open over the results of the trip in the address. */
+  editing?: boolean
+  /** What the start page's form held when it was sent. */
+  draft?: TripRequest
+}
+
+/** What a history entry shows: the results of a trip, its form, or the start page when there is no trip. */
+export type Entry =
+  | { home: false; trip: TripRequest; editing: boolean }
+  | { home: true; trip: TripRequest | null; editing: true }
+
+export function readEntry(query: string, state: EntryState | null): Entry {
+  const trip = fromQuery(query)
+  return trip
+    ? { home: false, trip, editing: state?.editing ?? false }
+    : { home: true, trip: state?.draft ?? null, editing: true }
+}
+
 function parsePlace(text: string | null): Place | null {
   const match = text?.match(/^(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?),(.+)$/)
   return match ? { lat: Number(match[1]), lon: Number(match[2]), label: match[3] } : null

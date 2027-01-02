@@ -15,6 +15,7 @@ maplibregl.setWorkerUrl(workerUrl)
 
 const STYLE = 'https://tiles.openfreemap.org/styles/positron'
 const US: [number, number, number, number] = [-124.5, 25, -67, 49.2]
+const US_PADDING = 20
 const EMPTY = { type: 'FeatureCollection' as const, features: [] }
 
 const riskColor = [
@@ -51,7 +52,7 @@ export default function MapView(props: Props) {
       container: container.current!,
       style: STYLE,
       bounds: US,
-      fitBoundsOptions: { padding: 20 },
+      fitBoundsOptions: { padding: US_PADDING },
       attributionControl: { compact: true },
       dragRotate: false,
       pitchWithRotate: false,
@@ -76,12 +77,7 @@ export default function MapView(props: Props) {
     if (!map) return
     const routes = map.getSource<GeoJSONSource>('routes')!
     const checkpoints = map.getSource<GeoJSONSource>('checkpoints')!
-    if (!plan) {
-      routes.setData(EMPTY)
-      checkpoints.setData(EMPTY)
-      return
-    }
-    routes.setData({
+    routes.setData(plan ? {
       type: 'FeatureCollection',
       features: plan.routes.flatMap((route, index) =>
         route.sections.map((section) => ({
@@ -90,8 +86,8 @@ export default function MapView(props: Props) {
           geometry: { type: 'LineString' as const, coordinates: section.coordinates },
         })),
       ),
-    })
-    checkpoints.setData({
+    } : EMPTY)
+    checkpoints.setData(plan ? {
       type: 'FeatureCollection',
       features: plan.routes.flatMap((route, index) =>
         route.checkpoints.map((point, i) => ({
@@ -108,12 +104,13 @@ export default function MapView(props: Props) {
           geometry: { type: 'Point' as const, coordinates: [point.lon, point.lat] },
         })),
       ),
-    })
-    const bounds = new maplibregl.LngLatBounds()
-    for (const route of plan.routes) {
+    } : EMPTY)
+    // Without a plan, on the start page, the whole country.
+    const bounds = plan ? new maplibregl.LngLatBounds() : maplibregl.LngLatBounds.convert(US)
+    for (const route of plan?.routes ?? []) {
       for (const section of route.sections) for (const point of section.coordinates) bounds.extend(point)
     }
-    const fit = (duration: number) => map.fitBounds(bounds, { padding: fitPadding(map), duration })
+    const fit = (duration: number) => map.fitBounds(bounds, { padding: plan ? fitPadding(map) : US_PADDING, duration })
     fit(900)
     // On a phone the map grows when results arrive, which would stop the movement half way.
     // Once the driver has moved the map, it is left alone.

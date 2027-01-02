@@ -25,6 +25,8 @@ button { cursor: pointer; }
 .panel { display: flex; flex-direction: column; gap: 18px; padding: 20px; overflow-y: auto; border-right: 1px solid var(--line); background: var(--paper); }
 .panel header p { color: var(--muted); }
 h1 { font: 600 24px/1.15 'Barlow Semi Condensed', Barlow, sans-serif; }
+h1 a { color: inherit; text-decoration: none; }
+h1 a:hover { color: var(--accent); }
 .panel footer { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
 .note { font-size: 13px; color: var(--muted); }
 .error { padding: 10px 12px; border-radius: 6px; background: #fbecec; color: var(--danger); font-weight: 500; }

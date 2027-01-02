@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 
-import { fromQuery, toQuery } from '../src/tripLink.ts'
+import { fromQuery, readEntry, toQuery } from '../src/tripLink.ts'
 
 const TRIP = {
   origin: { label: 'Salt Lake City, Utah', lat: 40.7608, lon: -111.891 },
@@ -22,4 +22,14 @@ test.each([
   ['a broken date', toQuery(TRIP).replace('2025-12-17', 'soon')],
 ])('%s opens the empty form', (_, query) => {
   expect(fromQuery(query)).toBeNull()
+})
+
+test('a history entry with a trip shows its results, or its form when that was open', () => {
+  expect(readEntry(toQuery(TRIP), null)).toEqual({ home: false, trip: TRIP, editing: false })
+  expect(readEntry(toQuery(TRIP), { editing: true })).toEqual({ home: false, trip: TRIP, editing: true })
+})
+
+test('a history entry without a trip shows the start page, with the form as it was sent', () => {
+  expect(readEntry('', null)).toEqual({ home: true, trip: null, editing: true })
+  expect(readEntry('', { draft: TRIP })).toEqual({ home: true, trip: TRIP, editing: true })
 })
